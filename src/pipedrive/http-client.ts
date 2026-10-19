@@ -12,18 +12,24 @@ export interface HttpRequestOptions {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   url: string;
   params?: Record<string, string | number | boolean | undefined>;
+  /** JSON body (serialised, Content-Type application/json). */
   body?: unknown;
+  /** Pre-built body sent as-is, e.g. FormData for multipart uploads; fetch sets the content type. */
+  rawBody?: BodyInit;
   timeoutMs?: number;
 }
 
 export function createHttpClient(config: Config) {
-  const { apiToken, requestTimeoutMs } = config;
+  const { apiToken, oauthToken, requestTimeoutMs } = config;
 
   async function request<T = unknown>(opts: HttpRequestOptions): Promise<HttpResponse<T>> {
     const url = new URL(opts.url);
 
-    // Auth via query parameter
-    url.searchParams.set("api_token", apiToken);
+    // Auth: Bearer header for OAuth, query param for API token.
+    // Config validation guarantees exactly one of the two is set.
+    if (!oauthToken && apiToken) {
+      url.searchParams.set("api_token", apiToken);
+    }
 
     // Add extra query params
     if (opts.params) {
@@ -38,8 +44,14 @@ export function createHttpClient(config: Config) {
       Accept: "application/json",
     };
 
-    let bodyStr: string | undefined;
-    if (opts.body !== undefined) {
+    if (oauthToken) {
+      headers["Authorization"] = `Bearer ${oauthToken}`;
+    }
+
+    let bodyStr: BodyInit | undefined;
+    if (opts.rawBody !== undefined) {
+      bodyStr = opts.rawBody;
+    } else if (opts.body !== undefined) {
       headers["Content-Type"] = "application/json";
       bodyStr = JSON.stringify(opts.body);
     }
