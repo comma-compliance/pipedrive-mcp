@@ -16,7 +16,7 @@ export const NoteCommentsListSchema = z.object({
 
 export const NoteCommentsGetSchema = z.object({
   note_id: IdSchema.describe("The note ID"),
-  comment_id: z.string().uuid().describe("The comment UUID"),
+  comment_id: z.guid().describe("The comment UUID"),
 }).strict();
 
 export const NoteCommentsCreateSchema = z.object({
@@ -26,13 +26,13 @@ export const NoteCommentsCreateSchema = z.object({
 
 export const NoteCommentsUpdateSchema = z.object({
   note_id: IdSchema.describe("The note ID"),
-  comment_id: z.string().uuid().describe("The comment UUID to update"),
+  comment_id: z.guid().describe("The comment UUID to update"),
   content_html: z.string().min(1).describe("Updated plain HTML markup for the comment (e.g. <p>, <br>, <strong>, <em>, <a href>); sanitized server-side. Pass the HTML directly. Do not wrap it in a CDATA section (<![CDATA[ ... ]]>); CDATA is XML syntax, not HTML."),
 }).strict();
 
 export const NoteCommentsDeleteSchema = z.object({
   note_id: IdSchema.describe("The note ID"),
-  comment_id: z.string().uuid().describe("The comment UUID to delete"),
+  comment_id: z.guid().describe("The comment UUID to delete"),
   confirm: ConfirmDeleteSchema,
   dry_run: DryRunSchema,
   reason: ReasonSchema,
