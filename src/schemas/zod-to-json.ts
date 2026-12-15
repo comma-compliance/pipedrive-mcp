@@ -1,92 +1,108 @@
 import { type ZodType } from "zod";
 
 // Convert Zod schema to JSON Schema for MCP tool registration.
-// We use a lightweight approach that walks the Zod schema definition.
+// We use a lightweight approach that walks the Zod (v4) schema definition.
+
+type Def = Record<string, unknown> & { type: string };
+
+interface Internals {
+  _zod: { def: Def };
+  description?: string;
+}
 
 export function zodToJsonSchema(schema: ZodType): Record<string, unknown> {
   return convertZodType(schema);
 }
 
+function defOf(schema: ZodType): Def {
+  return (schema as unknown as Internals)._zod.def;
+}
+
+function descriptionOf(schema: ZodType): string | undefined {
+  return (schema as unknown as Internals).description;
+}
+
+function withDescription(schema: ZodType, result: Record<string, unknown>): Record<string, unknown> {
+  const description = descriptionOf(schema);
+  return description ? { ...result, description } : result;
+}
+
 function convertZodType(schema: ZodType): Record<string, unknown> {
-  const def = (schema as unknown as { _def: Record<string, unknown> })._def;
-  const result = convertByType(def);
+  const result = convertByType(schema, defOf(schema));
   // Wrappers like .optional().describe(...) carry the description on the
   // wrapper, not the inner type - keep it, or tool callers never see it
-  if (def.description && result.description === undefined) {
-    result.description = String(def.description);
+  const description = descriptionOf(schema);
+  if (description && result.description === undefined) {
+    result.description = description;
   }
   return result;
 }
 
-function convertByType(def: Record<string, unknown>): Record<string, unknown> {
-  const typeName = def.typeName as string;
-
-  switch (typeName) {
-    case "ZodObject":
-      return convertObject(def);
-    case "ZodString":
-      return convertString(def);
-    case "ZodNumber":
-      return convertNumber(def);
-    case "ZodBoolean":
-      return { type: "boolean", ...(def.description ? { description: String(def.description) } : {}) };
-    case "ZodEnum":
-      return {
+function convertByType(schema: ZodType, def: Def): Record<string, unknown> {
+  switch (def.type) {
+    case "object":
+      return convertObject(schema, def);
+    case "string":
+      return convertString(schema, def);
+    case "number":
+      return convertNumber(schema, def);
+    case "boolean":
+      return withDescription(schema, { type: "boolean" });
+    case "enum":
+      return withDescription(schema, {
         type: "string",
-        enum: (def.values as string[]),
-        ...(def.description ? { description: String(def.description) } : {}),
-      };
-    case "ZodLiteral":
-      return {
-        type: typeof def.value === "number" ? "number" : "string",
-        const: def.value,
-        ...(def.description ? { description: String(def.description) } : {}),
-      };
-    case "ZodArray":
-      return {
+        enum: Object.values(def.entries as Record<string, string>),
+      });
+    case "literal": {
+      const value = (def.values as unknown[])[0];
+      return withDescription(schema, {
+        type: typeof value === "number" ? "number" : "string",
+        const: value,
+      });
+    }
+    case "array":
+      return withDescription(schema, {
         type: "array",
-        items: convertZodType(def.type as ZodType),
-        ...(def.description ? { description: String(def.description) } : {}),
-      };
-    case "ZodOptional":
+        items: convertZodType(def.element as ZodType),
+      });
+    case "optional":
+    case "nullable":
+    case "nonoptional":
+    case "readonly":
+    case "catch":
       return convertZodType(def.innerType as ZodType);
-    case "ZodDefault":
+    case "default":
+    case "prefault":
       return {
         ...convertZodType(def.innerType as ZodType),
-        default: def.defaultValue && typeof def.defaultValue === "function"
-          ? (def.defaultValue as () => unknown)()
-          : def.defaultValue,
+        default: def.defaultValue,
       };
-    case "ZodRecord":
-      return {
-        type: "object",
-        additionalProperties: true,
-        ...(def.description ? { description: String(def.description) } : {}),
-      };
-    case "ZodEffects":
-      return convertZodType(def.schema as ZodType);
-    case "ZodUnion":
-      return {
+    case "record":
+      return withDescription(schema, { type: "object", additionalProperties: true });
+    case "union":
+      return withDescription(schema, {
         anyOf: (def.options as ZodType[]).map(convertZodType),
-        ...(def.description ? { description: String(def.description) } : {}),
-      };
-    case "ZodNullable":
-      return convertZodType(def.innerType as ZodType);
-    case "ZodPipeline":
-      return convertZodType(def.in as ZodType);
+      });
+    case "pipe": {
+      // .transform() is pipe(schema, transform); z.preprocess() is
+      // pipe(transform, schema). Describe the side that is a real schema.
+      const input = def.in as ZodType;
+      return convertZodType(defOf(input).type === "transform" ? (def.out as ZodType) : input);
+    }
+    case "lazy":
+      return convertZodType((def.getter as () => ZodType)());
     default:
       return { type: "string" };
   }
 }
 
-function convertObject(def: Record<string, unknown>): Record<string, unknown> {
-  const shape = def.shape as (() => Record<string, ZodType>) | Record<string, ZodType>;
-  const resolvedShape = typeof shape === "function" ? shape() : shape;
+function convertObject(schema: ZodType, def: Def): Record<string, unknown> {
+  const shape = def.shape as Record<string, ZodType>;
 
   const properties: Record<string, unknown> = {};
   const required: string[] = [];
 
-  for (const [key, value] of Object.entries(resolvedShape)) {
+  for (const [key, value] of Object.entries(shape)) {
     properties[key] = convertZodType(value);
     if (!isOptional(value)) {
       required.push(key);
@@ -102,45 +118,40 @@ function convertObject(def: Record<string, unknown>): Record<string, unknown> {
     result.required = required;
   }
 
-  if (def.description) {
-    result.description = String(def.description);
-  }
-
-  return result;
+  return withDescription(schema, result);
 }
 
-function convertString(def: Record<string, unknown>): Record<string, unknown> {
+// Each check (min, max, int, email, ...) is its own schema-like object with
+// a `_zod.def` describing it.
+function checksOf(def: Def): Def[] {
+  const checks = def.checks as Array<{ _zod: { def: Def } }> | undefined;
+  return (checks ?? []).map((c) => c._zod.def);
+}
+
+function convertString(schema: ZodType, def: Def): Record<string, unknown> {
   const result: Record<string, unknown> = { type: "string" };
-  if (def.description) result.description = String(def.description);
-  const checks = def.checks as Array<{ kind: string; value?: unknown }> | undefined;
-  if (checks) {
-    for (const check of checks) {
-      if (check.kind === "min") result.minLength = check.value;
-      if (check.kind === "max") result.maxLength = check.value;
-      if (check.kind === "email") result.format = "email";
-    }
+  for (const check of checksOf(def)) {
+    if (check.check === "min_length") result.minLength = check.minimum;
+    if (check.check === "max_length") result.maxLength = check.maximum;
+    if (check.check === "string_format" && check.format === "email") result.format = "email";
   }
-  return result;
+  return withDescription(schema, result);
 }
 
-function convertNumber(def: Record<string, unknown>): Record<string, unknown> {
+function convertNumber(schema: ZodType, def: Def): Record<string, unknown> {
   const result: Record<string, unknown> = { type: "number" };
-  if (def.description) result.description = String(def.description);
-  const checks = def.checks as Array<{ kind: string; value?: number }> | undefined;
-  if (checks) {
-    for (const check of checks) {
-      if (check.kind === "int") result.type = "integer";
-      if (check.kind === "min") result.minimum = check.value;
-      if (check.kind === "max") result.maximum = check.value;
+  for (const check of checksOf(def)) {
+    if (check.check === "number_format" && (check.format === "safeint" || check.format === "int32")) {
+      result.type = "integer";
     }
+    // Same output as before the zod 4 move: .positive() still gives minimum 0
+    if (check.check === "greater_than") result.minimum = check.value;
+    if (check.check === "less_than") result.maximum = check.value;
   }
-  return result;
+  return withDescription(schema, result);
 }
 
 function isOptional(schema: ZodType): boolean {
-  const def = (schema as unknown as { _def: Record<string, unknown> })._def;
-  const typeName = def.typeName as string;
-  if (typeName === "ZodOptional") return true;
-  if (typeName === "ZodDefault") return true;
-  return false;
+  const type = defOf(schema).type;
+  return type === "optional" || type === "default" || type === "prefault";
 }
