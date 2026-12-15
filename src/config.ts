@@ -15,7 +15,9 @@ const ConfigSchema = z.object({
   enableWriteTools: z
     .string()
     .transform((v) => v.toLowerCase() !== "false")
-    .default("true"),
+    // zod 4: .default() now takes the output (boolean); .prefault() keeps the
+    // zod 3 behaviour of feeding "true" through the transform when unset
+    .prefault("true"),
   logLevel: z.enum(["debug", "info", "warn", "error"]).default("info"),
 });
 
