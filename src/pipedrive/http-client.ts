@@ -22,6 +22,13 @@ export function createHttpClient(config: Config) {
   async function request<T = unknown>(opts: HttpRequestOptions): Promise<HttpResponse<T>> {
     const url = new URL(opts.url);
 
+    // Paths are built from tool input. If parsing changed the path or found a
+    // query or fragment in it, an ID carried URL syntax and the request would
+    // go to another endpoint than the tool meant.
+    if (opts.url.slice(opts.url.indexOf("/", "https://".length)) !== url.pathname) {
+      throw new HttpClientError("network", 0, "Refused request path with URL syntax in an ID", 0);
+    }
+
     // Auth via query parameter
     url.searchParams.set("api_token", apiToken);
 

@@ -4,6 +4,10 @@ import { z } from "zod";
 
 export const IdSchema = z.coerce.number().int().positive();
 
+// Lead IDs are UUIDs and become part of the request path, so nothing else may
+// pass.
+export const LeadIdSchema = z.guid();
+
 export const ConfirmDeleteSchema = z
   .literal("DELETE")
   .describe('Must be exactly "DELETE" to confirm deletion');

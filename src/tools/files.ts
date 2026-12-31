@@ -86,37 +86,22 @@ async function handleFilesUpload(args: Record<string, unknown>): Promise<ToolRes
   const { config } = getContext();
   const baseUrl = `https://${config.companyDomain}.pipedrive.com/v1`;
 
-  // Build multipart form data
-  const boundary = `----PipedriveMCP${Date.now()}`;
-  const fileBuffer = Buffer.from(stripped, "base64");
-  const mimeType = input.mime_type ?? "application/octet-stream";
-
-  const parts: string[] = [];
-
-  // File part
-  parts.push(`--${boundary}`);
-  parts.push(`Content-Disposition: form-data; name="file"; filename="${input.file_name}"`);
-  parts.push(`Content-Type: ${mimeType}`);
-  parts.push("");
+  // FormData does the multipart encoding, so names and types cannot break out
+  // of their part.
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([Buffer.from(stripped, "base64")], { type: input.mime_type ?? "application/octet-stream" }),
+    input.file_name,
+  );
 
   // Entity ID parts
-  const entityFields: [string, string | number][] = [];
-  if (input.deal_id) entityFields.push(["deal_id", input.deal_id]);
-  if (input.person_id) entityFields.push(["person_id", input.person_id]);
-  if (input.org_id) entityFields.push(["org_id", input.org_id]);
-  if (input.product_id) entityFields.push(["product_id", input.product_id]);
-  if (input.activity_id) entityFields.push(["activity_id", input.activity_id]);
-  if (input.lead_id) entityFields.push(["lead_id", input.lead_id]);
-
-  const preamble = Buffer.from(parts.join("\r\n") + "\r\n");
-
-  const fieldParts: Buffer[] = [];
-  for (const [name, value] of entityFields) {
-    fieldParts.push(Buffer.from(`\r\n--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}`));
-  }
-  const epilogue = Buffer.from(`\r\n--${boundary}--\r\n`);
-
-  const body = Buffer.concat([preamble, fileBuffer, ...fieldParts, epilogue]);
+  if (input.deal_id) form.append("deal_id", String(input.deal_id));
+  if (input.person_id) form.append("person_id", String(input.person_id));
+  if (input.org_id) form.append("org_id", String(input.org_id));
+  if (input.product_id) form.append("product_id", String(input.product_id));
+  if (input.activity_id) form.append("activity_id", String(input.activity_id));
+  if (input.lead_id) form.append("lead_id", String(input.lead_id));
 
   const url = `${baseUrl}/files?api_token=${config.apiToken}`;
 
@@ -124,8 +109,7 @@ async function handleFilesUpload(args: Record<string, unknown>): Promise<ToolRes
   try {
     response = await fetch(url, {
       method: "POST",
-      headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
-      body,
+      body: form,
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

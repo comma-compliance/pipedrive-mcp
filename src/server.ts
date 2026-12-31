@@ -42,7 +42,7 @@ export function createServer(config: Config): { server: Server; context: ServerC
   const server = new Server(
     {
       name: "pipedrive-mcp",
-      version: "1.0.0",
+      version: "1.1.1",
     },
     {
       capabilities: {
