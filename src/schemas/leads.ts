@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   IdSchema,
+  LeadIdSchema,
   LimitSchema,
   SearchLimitSchema,
   PageTokenSchema,
@@ -28,7 +29,7 @@ export const LeadsListSchema = z.object({
 }).strict();
 
 export const LeadsGetSchema = z.object({
-  lead_id: z.string().min(1).describe("The lead ID (UUID format)"),
+  lead_id: LeadIdSchema.describe("The lead ID (UUID format)"),
 }).strict();
 
 export const LeadsCreateSchema = z.object({
@@ -46,7 +47,7 @@ export const LeadsCreateSchema = z.object({
 }).strict();
 
 export const LeadsUpdateSchema = z.object({
-  lead_id: z.string().min(1).describe("The lead ID to update"),
+  lead_id: LeadIdSchema.describe("The lead ID to update"),
   title: z.string().optional(),
   person_id: z.coerce.number().int().positive().optional(),
   organization_id: z.coerce.number().int().positive().optional(),
@@ -61,7 +62,7 @@ export const LeadsUpdateSchema = z.object({
 }).strict();
 
 export const LeadsDeleteSchema = z.object({
-  lead_id: z.string().min(1).describe("The lead ID to delete"),
+  lead_id: LeadIdSchema.describe("The lead ID to delete"),
   confirm: ConfirmDeleteSchema,
   dry_run: DryRunSchema,
   reason: ReasonSchema,
